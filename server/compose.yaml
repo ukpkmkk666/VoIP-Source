@@ -1,0 +1,11 @@
+services:
+  sip:
+    image: voip-kamailio:lab2
+    network_mode: host
+    volumes:
+      - /var/lib/voip-lab/kamailio.cfg:/etc/kamailio.cfg:ro
+    tmpfs:
+      - /var/run/kamailio
+    command: ["/usr/sbin/kamailio","-DD","-E","-f","/etc/kamailio.cfg"]
+    security_opt:
+      - no-new-privileges:true

@@ -1,0 +1,11 @@
+/dist/
+/work/*
+!/work/LICENSE
+/captures/
+*.pcap
+*.pcapng
+*.log
+*.zip
+*.exe
+*.dll
+.env

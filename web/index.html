@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; media-src blob:; object-src 'none'; base-uri 'none'"
+    />
+    <title>计算机网络实践大作业</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <main id="app" v-cloak>
+      <header>
+        <strong>计算机网络实践大作业</strong>
+        <div class="spacer"></div>
+        <button id="auditLaunch">导出通信记录</button><span class="dot"></span>{{test?'回环测试':'本机地址'}}<code
+          >{{uri}}</code
+        ><button @click="send('copy')">复制地址</button>
+      </header>
+      <div class="modes">
+        <button :disabled="state!=='idle'" @click="switchMode">
+          {{server?'切回直拨':'切换到服务器'}}
+        </button>
+        <b>{{server?'服务器模式':'直拨模式'}}</b
+        ><span v-if="!server">通过对端 SIP 地址呼叫</span
+        ><template v-else
+          ><span>{{status}}</span
+          ><button :disabled="state!=='idle'" @click="$refs.config.showModal()">
+            账户设置</button
+          ><button
+            v-if="reg==='online'"
+            :disabled="state!=='idle'"
+            @click="send('logout')"
+          >
+            注销
+          </button></template
+        >
+      </div>
+      <dialog ref="config">
+        <form @submit.prevent="login">
+          <h2>登录 SIP 服务器</h2>
+          <label
+            >服务器 IPv4 或主机名<input
+              v-model.trim="host"
+              required
+              placeholder="192.168.1.10"
+          /></label>
+          <label
+            >UDP 端口<input
+              v-model="port"
+              type="number"
+              min="1"
+              max="65535"
+              required
+          /></label>
+          <label
+            >SIP 账号<input required v-model.trim="user" placeholder="3001"
+          /></label>
+          <label
+            >认证用户名<input v-model.trim="auth" placeholder="默认与账号相同"
+          /></label>
+          <label
+            >密码<input
+              type="password"
+              v-model="password"
+              required
+              autocomplete="off"
+          /></label>
+          <p>{{status}}</p>
+          <button type="button" @click="password='';$refs.config.close()">
+            关闭
+          </button>
+          <button class="primary" :disabled="reg==='pending'||state!=='idle'">
+            注册
+          </button>
+        </form>
+      </dialog>
+      <section>
+        <article>
+          <div class="stage">
+            <div class="flag">
+              <span class="dot"></span>{{labels[state]}}
+              <time v-if="state==='live'">{{duration}}</time>
+            </div>
+            <div class="identity" v-show="!picture">
+              <div class="wave">
+                <i v-for="n in 23" :style="{height:heights[n-1]+'px'}"></i>
+              </div>
+              <h1>{{state==='idle'?'准备好通话了':labels[state]}}</h1>
+              <p>
+                {{state==='idle'?(server?'注册后输入对方账号':'输入对端 SIP 地址，开始视频通话'):peer}}
+              </p>
+            </div>
+            <canvas
+              id="remote"
+              width="320"
+              height="240"
+              v-show="picture"
+            ></canvas>
+            <div class="preview">
+              <canvas id="camera" width="320" height="240" v-show="cam"></canvas
+              ><span v-if="!cam">{{test?'测试图案':'摄像头已关'}}</span
+              ><em>本机</em>
+            </div>
+            <footer>
+              <button
+                @click="toggle"
+                :disabled="(test && !fixture)||connectingCam"
+              >
+                {{connectingCam?'连接中…':test?(cam?'关闭测试源':'FFmpeg 测试源'):cam?'关闭摄像头':'开启摄像头'}}
+              </button>
+              <button @click="send('mute')" :disabled="state!=='live'||test">
+                {{muted?'解除静音':'麦克风静音'}}
+              </button>
+            </footer>
+          </div>
+          <div class="dial">
+            <div v-if="state==='idle'" class="row">
+              <input
+                v-model.trim="target"
+                :placeholder="server?'输入对方分机号，如 3002':'sip:Zjy@192.168.1.20:5080'"
+                @keyup.enter="dial"
+              /><button
+                class="primary"
+                :disabled="!target||!uri||(server && reg!=='online')"
+                @click="dial"
+              >
+                发起视频通话
+              </button>
+            </div>
+            <div class="row" v-else>
+              <strong>{{peer}}</strong>
+              <div class="spacer"></div>
+              <button
+                v-if="state==='incoming'"
+                class="primary"
+                @click="send('answer')"
+              >
+                接听
+              </button>
+              <button
+                class="red"
+                @click="send(state==='incoming'?'reject':'end')"
+              >
+                {{state==='incoming'?'拒接':state==='live'?'挂断':'取消呼叫'}}
+              </button>
+            </div>
+            <div class="hint">
+              {{notice||(test?'使用动态测试图案和空音频设备':cam?'本地预览已开启，接通后将发送画面':'接通后默认使用麦克风，开启摄像头后发送本机画面')}}
+            </div>
+          </div>
+        </article>
+        <aside>
+          <nav>
+            <button
+              v-for="t in ['时序图','SDP','报文']"
+              :class="{on:tab===t}"
+              @click="tab=t"
+            >
+              {{t}}</button
+            ><button id="auditReset">清空</button>
+          </nav>
+          <select v-if="groups.length" v-model="selected">
+            <option value="">跟随最新会话</option>
+            <option v-for="id in groups" :value="id">{{id}}</option>
+          </select>
+          <div id="logs">
+            <div class="empty" v-if="!items.length">
+              <b>⇄</b>
+              <p>等待第一条信令</p>
+              按 Call-ID 分组，点击消息展开
+            </div>
+            <template v-else-if="tab==='SDP'"
+              ><p v-if="!descriptions.length" class="note">本组暂无 SDP</p>
+              <div class="desc" v-for="d in descriptions">
+                <b>{{d.side}} · {{d.label}}</b>
+                <div v-for="m in d.streams">
+                  <strong
+                    >{{m.type}}　{{m.port==='0'?'已拒绝':m.direction}}</strong
+                  ><code>{{m.addr}}:{{m.port}}</code>
+                  <p>{{m.codecs.join(' · ')}}</p>
+                </div>
+              </div>
+              <p class="note" v-if="actualId===activeId && actual.length">
+                栈报告的发送编码 / PT<br />音频 {{actual[0]}}　视频
+                {{actual[1]}}
+              </p></template
+            >
+            <template v-else>
+              <div class="ends" v-if="tab==='时序图'">
+                <b>本机</b><span>UDP</span><b>网络对端</b>
+              </div>
+              <details v-for="l in items" :key="l.id">
+                <summary :class="[l.dir,{flow:tab==='时序图'}]">
+                  <time>{{l.time}}</time><span>{{l.name}}</span
+                  ><i>{{l.dir==='TX'?'→':'←'}}</i>
+                </summary>
+                <pre>{{l.raw}}</pre>
+              </details>
+            </template>
+          </div>
+          <div class="stats">
+            <strong>RTP 数据包</strong><span>发送</span><span>接收</span
+            ><span>音频</span><code>{{counts[0]}}</code
+            ><code>{{counts[1]}}</code><span>视频</span
+            ><code>{{counts[2]}}</code><code>{{counts[3]}}</code>
+          </div>
+        </aside>
+      </section>
+      <div class="bottom">
+        PJSIP 2.18　 /　 Windows x64
+        <div class="spacer"></div>
+        UDP　 ·　 H.264　 ·　 320 × 240
+      </div>
+    </main>
+<dialog id="auditDialog">
+<div class="row"><h2>通信记录与抓包核验</h2><div class="spacer"></div><button id="auditClose">关闭</button></div>
+<p class="lead">按本机视角核对时序、SIP 报文、SDP 与发送端 RTP 负载类型。文件只在本机处理。</p>
+<div class="audit-block">
+<b>01　导出通信记录</b><p id="auditCount"></p>
+<div class="row"><select id="auditScope" aria-label="导出范围"></select><button id="auditExport">导出 JSON</button></div>
+<small>掩盖 SIP 认证头的值。文件仍含 IP、账号和 Call-ID，不含音视频。</small>
+</div>
+<div class="audit-block">
+<b>02　与 Wireshark 抓包比对</b>
+<label>通信记录<select id="auditSource"><option value="live">当前窗口的所选范围</option><option value="file">导入之前导出的 JSON</option></select></label>
+<label id="auditImportRow" hidden>选择 JSON<input id="auditImport" type="file" accept=".json"></label>
+<label>选择抓包<input id="auditCapture" type="file" accept=".pcapng"></label>
+<small>选择同一通话的未压缩 .pcapng，最大 256 MiB。建议挂断后再比对。</small>
+</div>
+<div class="row"><button id="auditRun" class="primary">比对并保存报告</button><button id="auditOpen">打开记录目录</button></div>
+<div id="auditResult" aria-live="polite">结果存入客户端目录下的「通信记录」文件夹。</div>
+</dialog>
+    <script src="vue.global.prod.js"></script>
+    <script src="signals.js"></script>
+    <script src="app.js"></script>
+  <script src="audit.js"></script>
+    <script src="audit-ui.js"></script></body>
+</html>
+
+
